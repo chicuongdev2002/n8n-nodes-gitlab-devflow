@@ -1,0 +1,69 @@
+{
+	"name": "n8n-nodes-gitlab-devflow",
+	"version": "0.1.0",
+	"description": "n8n community node for GitLab developer workflow: merge requests, pipelines with failed job logs, to-dos, issues and a one-call My Work summary. AI Agent ready.",
+	"keywords": [
+		"n8n-community-node-package",
+		"n8n",
+		"gitlab",
+		"merge-request",
+		"pipeline",
+		"ci",
+		"devops",
+		"ai-agent",
+		"tool"
+	],
+	"license": "MIT",
+	"homepage": "https://github.com/chicuongdev2002/n8n-nodes-gitlab-devflow#readme",
+	"bugs": {
+		"url": "https://github.com/chicuongdev2002/n8n-nodes-gitlab-devflow/issues"
+	},
+	"author": {
+		"name": "cuong.nc",
+		"email": "chicuongdev2002@users.noreply.github.com",
+		"url": "https://github.com/chicuongdev2002"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/chicuongdev2002/n8n-nodes-gitlab-devflow.git"
+	},
+	"main": "index.js",
+	"scripts": {
+		"prebuild": "rimraf dist",
+		"build": "tsc && gulp build:assets",
+		"dev": "tsc --watch",
+		"format": "prettier nodes credentials --write",
+		"lint": "eslint package.json nodes credentials",
+		"lintfix": "eslint package.json nodes credentials --fix",
+		"pretest": "npm run build",
+		"test": "node --test \"test/*.test.js\"",
+		"prepublishOnly": "npm run build"
+	},
+	"files": [
+		"dist"
+	],
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"credentials": [
+			"dist/credentials/GitLabDevflowApi.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/GitLabDevflow/GitLabDevflow.node.js"
+		]
+	},
+	"devDependencies": {
+		"@n8n/eslint-plugin-community-nodes": "^0.36.0",
+		"@types/node": "^25.5.0",
+		"@typescript-eslint/parser": "^8.0.0",
+		"eslint": "^9.0.0",
+		"eslint-plugin-n8n-nodes-base": "^2.0.0",
+		"gulp": "^4.0.2",
+		"n8n-workflow": "^2.0.0",
+		"prettier": "^3.2.0",
+		"rimraf": "^5.0.0",
+		"typescript": "^5.9.3"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	}
+}

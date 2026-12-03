@@ -1,0 +1,47 @@
+name: Release
+
+# Push a tag vX.Y.Z after `npm publish` to create the matching GitHub Release.
+# Release notes are the "## X.Y.Z" section of CHANGELOG.md.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install, build and test
+        run: |
+          npm install
+          npm test
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          VERSION="${TAG#v}"
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if [ "$VERSION" != "$PKG_VERSION" ]; then
+            echo "::error::Tag $TAG does not match package.json version $PKG_VERSION"
+            exit 1
+          fi
+          awk -v v="$VERSION" '$0=="## "v{f=1;next} /^## /{f=0} f' CHANGELOG.md \
+            | sed -e "s#](docs/#](https://github.com/$REPO/blob/$TAG/docs/#g" -e '/./,$!d' > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no '## $VERSION' section"
+            exit 1
+          fi
+          printf '\n---\n\nnpm: [n8n-nodes-gitlab-devflow@%s](https://www.npmjs.com/package/n8n-nodes-gitlab-devflow/v/%s)\n' "$VERSION" "$VERSION" >> notes.md
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md
