@@ -168,6 +168,78 @@ describe('pipelines', () => {
 	});
 });
 
+describe('project by name', () => {
+	const projects = [
+		{ id: 1, name: 'shop-api', path: 'shop-api', path_with_namespace: 'acme/shop-api' },
+		{ id: 2, name: 'shop-api-docs', path: 'shop-api-docs', path_with_namespace: 'acme/shop-api-docs' },
+	];
+
+	it('"shop-api" resolves to the member project with that exact name, then lists its MRs', async () => {
+		const { json, requests } = await run({
+			params: { resource: 'mergeRequest', operation: 'getMany', role: 'any', state: 'opened', project: 'shop-api' },
+			routes: {
+				'GET /projects/shop-api': () => {
+					const e = new Error('404 Project Not Found');
+					e.httpCode = '404';
+					throw e;
+				},
+				'GET /projects': projects,
+				'GET /projects/acme%2Fshop-api/merge_requests': [mr({ iid: 1 }), mr({ iid: 2 }), mr({ iid: 3 })],
+			},
+		});
+		assert.deepEqual(requests.map((r) => r.path), ['/projects/shop-api', '/projects', '/projects/acme%2Fshop-api/merge_requests']);
+		assert.deepEqual(requests[1].qs, { search: 'shop-api', membership: true, simple: true, per_page: 50, order_by: 'last_activity_at' });
+		assert.equal(json.length, 3);
+	});
+
+	it('a project used by several sections is looked up once', async () => {
+		const { requests } = await run({
+			params: { resource: 'myWork', operation: 'getSummary', sections: ['failedPipelines'], projects: 'team/api, team/api' },
+			routes: { 'GET /user': ME, 'GET /projects/team%2Fapi': { path_with_namespace: 'team/api' }, 'GET /projects/team%2Fapi/pipelines': [] },
+		});
+		assert.equal(requests.filter((r) => r.path === '/projects/team%2Fapi').length, 1);
+	});
+
+	const notFound = () => {
+		const e = new Error('404 Project Not Found');
+		e.httpCode = '404';
+		throw e;
+	};
+
+	it('several equally good matches: asks for the full path', async () => {
+		await assert.rejects(
+			run({
+				params: { resource: 'pipeline', operation: 'getMany', project: 'api' },
+				routes: { 'GET /projects/api': notFound, 'GET /projects': [{ path: 'api', name: 'api', path_with_namespace: 'a/api' }, { path: 'api', name: 'api', path_with_namespace: 'b/api' }] },
+			}),
+			/Several projects match "api": a\/api, b\/api/,
+		);
+	});
+
+	it('no match: says the project was not found', async () => {
+		await assert.rejects(
+			run({ params: { resource: 'pipeline', operation: 'getMany', project: 'nope' }, routes: { 'GET /projects/nope': notFound, 'GET /projects': [] } }),
+			/Project "nope" not found among the projects you are a member of/,
+		);
+	});
+
+	it('other errors (401) are not hidden by the lookup', async () => {
+		await assert.rejects(
+			run({
+				params: { resource: 'pipeline', operation: 'getMany', project: 'shop-api' },
+				routes: {
+					'GET /projects/shop-api': () => {
+						const e = new Error('401 Unauthorized');
+						e.httpCode = '401';
+						throw e;
+					},
+				},
+			}),
+			NodeApiError,
+		);
+	});
+});
+
 describe('to-dos and issues', () => {
 	it('pending to-dos', async () => {
 		const { json, requests } = await run({

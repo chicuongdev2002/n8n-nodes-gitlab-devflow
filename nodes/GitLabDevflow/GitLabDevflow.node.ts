@@ -13,7 +13,9 @@ import {
 import {
 	gitlabRequest,
 	logTail,
+	ProjectRef,
 	projectId,
+	resolveProject,
 	simplifyIssue,
 	simplifyJob,
 	simplifyMergeRequest,
@@ -420,6 +422,14 @@ export class GitLabDevflow implements INodeType {
 
 type Param = <T>(name: string, fallback?: T) => T;
 
+// One lookup per project per execution, even when several items or sections use it.
+const projectCaches = new WeakMap<object, Map<string, ProjectRef>>();
+function project(this: IExecuteFunctions, value: unknown, i: number): Promise<ProjectRef> {
+	let cache = projectCaches.get(this);
+	if (!cache) projectCaches.set(this, (cache = new Map()));
+	return resolveProject.call(this, value, i, cache);
+}
+
 async function mergeRequests(
 	this: IExecuteFunctions,
 	i: number,
@@ -429,18 +439,18 @@ async function mergeRequests(
 ): Promise<IDataObject | IDataObject[]> {
 	const simplify = param('simplify', true);
 	if (operation === 'getMany') {
-		const project = param<string>('project', '');
+		const projectInput = param<string>('project', '');
 		const role = param<string>('role', 'reviewer');
 		const qs: IDataObject = { state: param('state', 'opened'), per_page: param('limit', 50), search: param('search', ''), order_by: 'updated_at' };
 		if (role !== 'any') qs[`${role}_username`] = (await currentUser(i)).username;
 		// The instance-wide endpoint defaults to scope=created_by_me; widen it so the role filter decides.
-		if (!project) qs.scope = 'all';
-		const path = project ? `/projects/${projectId(project)}/merge_requests` : '/merge_requests';
+		if (!projectInput) qs.scope = 'all';
+		const path = projectInput ? `/projects/${(await project.call(this, projectInput, i)).id}/merge_requests` : '/merge_requests';
 		const list = (await gitlabRequest.call(this, 'GET', path, qs, { itemIndex: i })) as any[];
 		return simplify ? list.map(simplifyMergeRequest) : list;
 	}
 
-	const base = `/projects/${projectId(param('project'))}/merge_requests/${param<number>('iid')}`;
+	const base = `/projects/${(await project.call(this, param('project'), i)).id}/merge_requests/${param<number>('iid')}`;
 	if (operation === 'get') {
 		const mr = await gitlabRequest.call(this, 'GET', base, {}, { itemIndex: i });
 		return simplify ? simplifyMergeRequest(mr) : mr;
@@ -472,34 +482,34 @@ async function resolvePipeline(this: IExecuteFunctions, i: number, project: stri
 }
 
 async function pipelines(this: IExecuteFunctions, i: number, operation: string, param: Param): Promise<IDataObject | IDataObject[]> {
-	const raw = param<string>('project');
-	const project = projectId(raw);
-	const name = decodeURIComponent(project);
+	const ref = await project.call(this, param<string>('project'), i);
+	const projectPath = ref.id;
+	const name = ref.path;
 	const simplify = param('simplify', true);
 
 	if (operation === 'getMany') {
 		const list = (await gitlabRequest.call(
 			this,
 			'GET',
-			`/projects/${project}/pipelines`,
+			`/projects/${projectPath}/pipelines`,
 			{ ref: param('ref', ''), status: param('status', ''), per_page: param('limit', 50), order_by: 'id', sort: 'desc' },
 			{ itemIndex: i },
 		)) as any[];
 		return simplify ? list.map((p) => simplifyPipeline(p, name)) : list;
 	}
 
-	const pipeline = await resolvePipeline.call(this, i, project, param('pipelineId'), param('ref', ''));
+	const pipeline = await resolvePipeline.call(this, i, projectPath, param('pipelineId'), param('ref', ''));
 	if (operation === 'get') return simplify ? simplifyPipeline(pipeline, name) : pipeline;
 
 	if (operation === 'getFailedJobs') {
 		const logLines = param<number>('logLines', 40);
-		const jobs = (await gitlabRequest.call(this, 'GET', `/projects/${project}/pipelines/${pipeline.id}/jobs`, { scope: 'failed', per_page: 100 }, { itemIndex: i })) as any[];
+		const jobs = (await gitlabRequest.call(this, 'GET', `/projects/${projectPath}/pipelines/${pipeline.id}/jobs`, { scope: 'failed', per_page: 100 }, { itemIndex: i })) as any[];
 		if (!jobs.length) return [{ pipeline: simplifyPipeline(pipeline, name), message: 'No failed jobs in this pipeline' }];
 		const out: IDataObject[] = [];
 		for (const job of jobs) {
 			const item: IDataObject = { pipeline_id: pipeline.id, project: name, ref: pipeline.ref, ...simplifyJob(job) };
 			if (logLines > 0) {
-				const log = await gitlabRequest.call(this, 'GET', `/projects/${project}/jobs/${job.id}/trace`, {}, { text: true, itemIndex: i });
+				const log = await gitlabRequest.call(this, 'GET', `/projects/${projectPath}/jobs/${job.id}/trace`, {}, { text: true, itemIndex: i });
 				item.log_tail = logTail(log, logLines);
 			}
 			out.push(item);
@@ -510,12 +520,12 @@ async function pipelines(this: IExecuteFunctions, i: number, operation: string, 
 }
 
 async function issues(this: IExecuteFunctions, i: number, param: Param, currentUser: (i: number) => Promise<IDataObject>): Promise<IDataObject[]> {
-	const project = param<string>('project', '');
+	const projectInput = param<string>('project', '');
 	const role = param<string>('role', 'assignee');
 	const qs: IDataObject = { state: param('state', 'opened'), labels: param('labels', ''), per_page: param('limit', 50), order_by: 'updated_at' };
 	if (role !== 'any') qs[`${role}_username`] = (await currentUser(i)).username;
-	if (!project) qs.scope = 'all';
-	const path = project ? `/projects/${projectId(project)}/issues` : '/issues';
+	if (!projectInput) qs.scope = 'all';
+	const path = projectInput ? `/projects/${(await project.call(this, projectInput, i)).id}/issues` : '/issues';
 	const list = (await gitlabRequest.call(this, 'GET', path, qs, { itemIndex: i })) as any[];
 	return param('simplify', true) ? list.map(simplifyIssue) : list;
 }
@@ -546,8 +556,9 @@ async function myWorkSummary(this: IExecuteFunctions, i: number, me: IDataObject
 		const onlyMine = this.getNodeParameter('onlyMine', i, false) as boolean;
 		const failed: IDataObject[] = [];
 		for (const p of projects) {
-			const list = await get(`/projects/${projectId(p)}/pipelines`, { status: 'failed', updated_after: since, username: onlyMine ? username : '', order_by: 'id', sort: 'desc' });
-			failed.push(...list.map((x) => simplifyPipeline(x, decodeURIComponent(projectId(p)))));
+			const ref = await project.call(this, p, i);
+			const list = await get(`/projects/${ref.id}/pipelines`, { status: 'failed', updated_after: since, username: onlyMine ? username : '', order_by: 'id', sort: 'desc' });
+			failed.push(...list.map((x) => simplifyPipeline(x, ref.path)));
 		}
 		out.failed_pipelines = failed;
 	}

@@ -5,6 +5,7 @@ import {
 	IHttpRequestOptions,
 	JsonObject,
 	NodeApiError,
+	NodeOperationError,
 } from 'n8n-workflow';
 
 export const CREDENTIAL = 'gitLabDevflowApi';
@@ -16,6 +17,9 @@ export async function apiBase(this: IExecuteFunctions): Promise<string> {
 	return `${server}/api/v4`;
 }
 
+const isNotFound = (error: any) =>
+	String(error?.httpCode ?? error?.cause?.httpCode ?? '') === '404' || /\b404\b|not found/i.test(String(error?.message ?? ''));
+
 /**
  * Calls the GitLab API. `text: true` returns the raw body (job logs are plain text).
  * Query values that are empty strings or undefined are dropped.
@@ -25,7 +29,7 @@ export async function gitlabRequest(
 	method: IHttpRequestMethods,
 	path: string,
 	qs: IDataObject = {},
-	options: { text?: boolean; itemIndex?: number } = {},
+	options: { text?: boolean; itemIndex?: number; nullOn404?: boolean } = {},
 ): Promise<any> {
 	const query: IDataObject = {};
 	for (const [k, v] of Object.entries(qs)) {
@@ -41,6 +45,7 @@ export async function gitlabRequest(
 	try {
 		return await this.helpers.httpRequestWithAuthentication.call(this, CREDENTIAL, request);
 	} catch (error) {
+		if (options.nullOn404 && isNotFound(error)) return null;
 		throw new NodeApiError(this.getNode(), error as JsonObject, {
 			itemIndex: options.itemIndex,
 			message: `GitLab API error on ${method} ${path}`,
@@ -55,6 +60,66 @@ export function projectId(value: unknown): string {
 	if (url) v = url[1];
 	v = v.replace(/\.git$/, '').replace(/^\/+|\/+$/g, '');
 	return encodeURIComponent(v);
+}
+
+export interface ProjectRef {
+	/** URL-encoded path, ready for /projects/:id. */
+	id: string;
+	/** group/project */
+	path: string;
+}
+
+/**
+ * Turns what a person (or an AI agent) typed into a real project:
+ * "group/project", a project URL, a numeric ID, or just the project name ("shop-api").
+ * A path GitLab does not know is looked up by name among the projects you are a member of.
+ */
+export async function resolveProject(
+	this: IExecuteFunctions,
+	value: unknown,
+	itemIndex: number,
+	cache: Map<string, ProjectRef>,
+): Promise<ProjectRef> {
+	const raw = String(value ?? '').trim();
+	if (!raw) throw new NodeOperationError(this.getNode(), 'Project is required', { itemIndex });
+	const cached = cache.get(raw);
+	if (cached) return cached;
+
+	const encoded = projectId(raw);
+	const path = decodeURIComponent(encoded);
+	let ref: ProjectRef | undefined;
+	const p = await gitlabRequest.call(this, 'GET', `/projects/${encoded}`, {}, { itemIndex, nullOn404: true });
+	if (p) ref = { id: encodeURIComponent(p.path_with_namespace ?? path), path: p.path_with_namespace ?? path };
+
+	if (!ref) {
+		const term = path.split('/').pop() as string;
+		const found = (await gitlabRequest.call(
+			this,
+			'GET',
+			'/projects',
+			{ search: term, membership: true, simple: true, per_page: 50, order_by: 'last_activity_at' },
+			{ itemIndex },
+		)) as any[];
+		const lc = (s: unknown) => String(s ?? '').toLowerCase();
+		const exact = found.filter(
+			(p) => lc(p.path_with_namespace) === lc(path) || lc(p.path) === lc(term) || lc(p.name) === lc(term),
+		);
+		const candidates = exact.length ? exact : found;
+		if (candidates.length === 1) {
+			ref = { id: encodeURIComponent(candidates[0].path_with_namespace), path: candidates[0].path_with_namespace };
+		} else if (!candidates.length) {
+			throw new NodeOperationError(this.getNode(), `Project "${raw}" not found among the projects you are a member of`, {
+				itemIndex,
+				description: 'Use the path from the project URL, e.g. group/project, and check the GitLab URL and token of the credential.',
+			});
+		} else {
+			const names = candidates.slice(0, 10).map((p) => p.path_with_namespace).join(', ');
+			throw new NodeOperationError(this.getNode(), `Several projects match "${raw}": ${names}. Use the full path.`, { itemIndex });
+		}
+	}
+
+	cache.set(raw, ref);
+	return ref;
 }
 
 const user = (u: any) => (u ? u.username : undefined);

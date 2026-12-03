@@ -25,6 +25,13 @@ async function run({ params, items = [{ json: {} }], routes = {}, continueOnFail
 				const req = { credential, method: options.method, path, qs: options.qs, json: options.json, encoding: options.encoding };
 				requests.push(req);
 				const key = `${options.method} ${path}`;
+				// Project lookups ("GET /projects/group%2Fname") succeed by default and are not
+				// recorded, so tests only see the calls that matter to them.
+				const lookup = path.match(/^\/projects\/([^/]+)$/);
+				if (lookup && !(key in routes) && decodeURIComponent(lookup[1]).includes('/')) {
+					requests.pop();
+					return { id: 99, path_with_namespace: decodeURIComponent(lookup[1]) };
+				}
 				if (!(key in routes)) {
 					const err = new Error(`404 Not Found: ${key}`);
 					err.httpCode = '404';

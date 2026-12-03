@@ -77,7 +77,8 @@ The test button calls `GET /api/v4/user`.
 | **To-Do** | Get Many | Pending or done |
 | **Issue** | Get Many | Assigned to me / created by me / any, by project, labels, state |
 
-**Project** accepts `group/project`, `group/sub/project`, a project URL, or a numeric ID.
+**Project** accepts `group/project`, `group/sub/project`, a project URL, a numeric ID, or just the
+project **name** (`shop-api`): the node finds it among the projects you are a member of.
 
 **Simplify** (on by default) returns only title, state, people, branches, status and links. Turn it
 off to get GitLab's full objects.

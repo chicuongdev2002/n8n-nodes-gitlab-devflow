@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1
+
+- **Project by name.** Every Project field also accepts just the project name, e.g. `shop-api`. When
+  GitLab does not know the value as a path, the node looks it up among the projects you are a member
+  of and uses the exact match. Several equal matches give a clear error that lists them. This fixes
+  AI agents passing a project name and getting nothing back.
+- Each project is looked up once per execution.
+
 ## 0.1.0
 
 First release. Read-only GitLab node for developer workflows, usable as an AI Agent tool.
