@@ -1,0 +1,174 @@
+{
+	"name": "GitLab → Zalo notifications",
+	"nodes": [
+		{
+			"id": "00000000-0000-4000-8000-000000000001",
+			"name": "Read me",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [
+				-40,
+				-300
+			],
+			"parameters": {
+				"width": 640,
+				"height": 240,
+				"content": "## GitLab → Zalo\n1. Chọn credential **GitLab DevFlow API** cho các trigger và **Zalo Bot Platform API** cho node gửi.\n2. **Project activity**: điền Projects (vd `shop-api, shop-admin`), chọn loại hoạt động.\n3. **My to-dos** và **Pipelines** đang tắt: bấm chọn rồi nhấn D để bật nếu muốn.\n4. Dán chat ID Zalo của bạn vào node **Send to Zalo → Chat ID**, rồi bật workflow.\n\nLần chạy đầu chỉ ghi nhận mốc, không gửi lại lịch sử. Kiểm tra mỗi 2 phút."
+			}
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000002",
+			"name": "Project activity",
+			"type": "n8n-nodes-gitlab-devflow.gitLabDevflowTrigger",
+			"typeVersion": 1,
+			"position": [
+				0,
+				0
+			],
+			"parameters": {
+				"pollTimes": {
+					"item": [
+						{
+							"mode": "everyX",
+							"value": 2,
+							"unit": "minutes"
+						}
+					]
+				},
+				"source": "activity",
+				"projects": "shop-api, shop-admin",
+				"ignoreMine": true
+			}
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000003",
+			"name": "My to-dos",
+			"type": "n8n-nodes-gitlab-devflow.gitLabDevflowTrigger",
+			"typeVersion": 1,
+			"position": [
+				0,
+				200
+			],
+			"parameters": {
+				"pollTimes": {
+					"item": [
+						{
+							"mode": "everyX",
+							"value": 2,
+							"unit": "minutes"
+						}
+					]
+				},
+				"source": "todos"
+			},
+			"disabled": true
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000004",
+			"name": "Pipelines",
+			"type": "n8n-nodes-gitlab-devflow.gitLabDevflowTrigger",
+			"typeVersion": 1,
+			"position": [
+				0,
+				400
+			],
+			"parameters": {
+				"pollTimes": {
+					"item": [
+						{
+							"mode": "everyX",
+							"value": 2,
+							"unit": "minutes"
+						}
+					]
+				},
+				"source": "pipelines",
+				"projects": "shop-api",
+				"statuses": [
+					"failed"
+				],
+				"ref": "",
+				"ignoreMine": false
+			},
+			"disabled": true
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000005",
+			"name": "Format message",
+			"type": "n8n-nodes-base.code",
+			"typeVersion": 2,
+			"position": [
+				260,
+				200
+			],
+			"parameters": {
+				"jsCode": "// Code node \"Format message\" of examples/gitlab-to-zalo.workflow.json (Run Once for All Items).\n// Turns GitLab DevFlow Trigger items into short Vietnamese messages. Zalo allows 2000 characters.\nconst clip = (s, n) => { s = String(s ?? '').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };\nconst short = (p) => String(p ?? '').split('/').pop();\nconst what = (type, iid) => (type === 'MergeRequest' ? `MR !${iid}` : type === 'Issue' ? `issue #${iid}` : type === 'Commit' ? 'commit' : String(type ?? '').toLowerCase());\nconst todoAction = {\n\treview_requested: 'nhờ bạn review',\n\tmentioned: 'nhắc tới bạn ở',\n\tdirectly_addressed: 'gọi bạn ở',\n\tassigned: 'giao cho bạn',\n\tapproval_required: 'cần bạn approve',\n\tbuild_failed: 'pipeline lỗi ở',\n\tunmergeable: 'không merge được',\n\tmarked: 'thêm to-do',\n};\nconst pipelineIcon = { failed: '❌', success: '✅', canceled: '⏹' };\n\nreturn $input.all().flatMap((item) => {\n\tconst e = item.json;\n\tconst who = e.author_name || e.author || e.user || 'Ai đó';\n\tconst where = short(e.project);\n\tlet text = '';\n\n\tif (e.source === 'todo') {\n\t\ttext = `🔔 ${e.author} ${todoAction[e.action] || e.action}: ${e.title || ''}\\n📁 ${short(e.project)}${e.body ? `\\n💬 ${clip(e.body, 300)}` : ''}\\n🔗 ${e.target_url}`;\n\t} else if (e.source === 'pipeline') {\n\t\ttext = `${pipelineIcon[e.status] || '•'} Pipeline #${e.id} ${e.status}: ${where}@${e.ref}\\n👤 ${e.user || '?'}\\n🔗 ${e.web_url}`;\n\t} else if (e.source === 'activity') {\n\t\tconst target = `${what(e.target_type, e.iid)}${e.title ? ' ' + e.title : ''}`;\n\t\tswitch (e.kind) {\n\t\t\tcase 'push':\n\t\t\t\ttext = `📦 ${who} đẩy ${e.commit_count} commit lên ${where}@${e.ref}${e.commit_title ? `\\n📝 ${clip(e.commit_title, 200)}` : ''}`;\n\t\t\t\tbreak;\n\t\t\tcase 'ref_created':\n\t\t\t\ttext = `🌿 ${who} tạo ${e.ref_type === 'tag' ? 'tag' : 'nhánh'} ${e.ref} ở ${where}`;\n\t\t\t\tbreak;\n\t\t\tcase 'ref_deleted':\n\t\t\t\ttext = `🗑 ${who} xoá ${e.ref_type === 'tag' ? 'tag' : 'nhánh'} ${e.ref} ở ${where}`;\n\t\t\t\tbreak;\n\t\t\tcase 'mr_opened':\n\t\t\t\ttext = `🆕 ${who} mở ${target} · ${where}`;\n\t\t\t\tbreak;\n\t\t\tcase 'mr_merged':\n\t\t\t\ttext = `🔀 ${who} merge ${target} · ${where}`;\n\t\t\t\tbreak;\n\t\t\tcase 'mr_approved':\n\t\t\t\ttext = `👍 ${who} approve ${target} · ${where}`;\n\t\t\t\tbreak;\n\t\t\tcase 'mr_closed':\n\t\t\t\ttext = `⛔ ${who} đóng ${target} · ${where}`;\n\t\t\t\tbreak;\n\t\t\tcase 'mr_updated':\n\t\t\t\ttext = `✏️ ${who} cập nhật ${target} · ${where}`;\n\t\t\t\tbreak;\n\t\t\tcase 'comment':\n\t\t\t\ttext = `💬 ${who} bình luận ở ${target} · ${where}\\n“${clip(e.comment, 400)}”`;\n\t\t\t\tbreak;\n\t\t\tcase 'issue_opened':\n\t\t\t\ttext = `🐞 ${who} mở ${target} · ${where}`;\n\t\t\t\tbreak;\n\t\t\tcase 'issue_closed':\n\t\t\t\ttext = `✔️ ${who} đóng ${target} · ${where}`;\n\t\t\t\tbreak;\n\t\t\tdefault:\n\t\t\t\ttext = `• ${who} ${e.action} ${target} · ${where}`;\n\t\t}\n\t\ttext += `\\n🔗 ${e.web_url}`;\n\t} else {\n\t\treturn [];\n\t}\n\treturn [{ json: { text: clip(text, 1990) } }];\n});\n"
+			}
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000006",
+			"name": "Send to Zalo",
+			"type": "n8n-nodes-zalo-bot-platform.zaloBotPlatform",
+			"typeVersion": 1,
+			"position": [
+				500,
+				200
+			],
+			"parameters": {
+				"resource": "message",
+				"operation": "sendMessage",
+				"chatId": "",
+				"text": "={{ $json.text }}"
+			}
+		}
+	],
+	"connections": {
+		"Project activity": {
+			"main": [
+				[
+					{
+						"node": "Format message",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"My to-dos": {
+			"main": [
+				[
+					{
+						"node": "Format message",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Pipelines": {
+			"main": [
+				[
+					{
+						"node": "Format message",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Format message": {
+			"main": [
+				[
+					{
+						"node": "Send to Zalo",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	}
+}

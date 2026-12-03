@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0
+
+- New **GitLab DevFlow Trigger**, a polling trigger that needs only a `read_api` token and the
+  Developer role: no webhook, no Maintainer role, no public URL.
+  - **Project Activity**: every activity in the projects you list (by name, path or URL): commits
+    pushed, branches and tags created or deleted, merge requests opened, updated, approved, merged or
+    closed, comments, issues opened or closed. Pick the kinds you want; your own activity is skipped
+    by default. Each event comes with a link (compare view for pushes, the note for comments).
+  - **My New To-Dos**: review requests, mentions and assignments for you across all projects.
+  - **Pipelines**: pipelines that end failed, successful or canceled, reported once.
+  - The first poll after activation only records the current position, so nothing old is replayed.
+    A manual test shows the latest matching items.
+- Example workflow [examples/gitlab-to-zalo.workflow.json](examples/gitlab-to-zalo.workflow.json):
+  GitLab activity to Zalo messages, in Vietnamese.
+
 ## 0.1.1
 
 - **Project by name.** Every Project field also accepts just the project name, e.g. `shop-api`. When

@@ -1,6 +1,6 @@
 {
 	"name": "n8n-nodes-gitlab-devflow",
-	"version": "0.1.1",
+	"version": "0.2.0",
 	"description": "n8n community node for GitLab developer workflow: merge requests, pipelines with failed job logs, to-dos, issues and a one-call My Work summary. AI Agent ready.",
 	"keywords": [
 		"n8n-community-node-package",
@@ -48,7 +48,8 @@
 			"dist/credentials/GitLabDevflowApi.credentials.js"
 		],
 		"nodes": [
-			"dist/nodes/GitLabDevflow/GitLabDevflow.node.js"
+			"dist/nodes/GitLabDevflow/GitLabDevflow.node.js",
+			"dist/nodes/GitLabDevflow/GitLabDevflowTrigger.node.js"
 		]
 	},
 	"devDependencies": {

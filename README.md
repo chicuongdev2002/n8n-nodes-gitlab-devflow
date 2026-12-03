@@ -97,6 +97,26 @@ Example: **My Work → Get Summary**
 }
 ```
 
+## Trigger: get notified of everything in a project
+
+**GitLab DevFlow Trigger** polls GitLab (every minute by default, configurable), so it works with a
+`read_api` token and the **Developer** role. The built-in GitLab Trigger needs a webhook, which needs
+the Maintainer role and a public n8n URL.
+
+| Watch | Starts the workflow on |
+|---|---|
+| **Project Activity** | Commits pushed, branch/tag created or deleted, MR opened / updated / approved / merged / closed, comments, issues opened / closed, in the projects you list (`shop-api, shop-admin`) |
+| **My New To-Dos** | Review requested from you, mentions, assignments, across all projects |
+| **Pipelines** | Pipelines that end `failed`, `success` or `canceled`, each reported once |
+
+Each item has `kind`, `author`, `title`, `ref`, `commit_title`, `comment` and a `web_url` that opens the
+right place (the compare view for a push, the note for a comment). Your own activity is skipped by
+default. The first poll after activation records the current position and sends nothing, so old
+activity is never replayed.
+
+Ready-made: [examples/gitlab-to-zalo.workflow.json](https://github.com/chicuongdev2002/n8n-nodes-gitlab-devflow/blob/main/examples/gitlab-to-zalo.workflow.json)
+sends every activity as a Zalo message (needs [n8n-nodes-zalo-bot-platform](https://www.npmjs.com/package/n8n-nodes-zalo-bot-platform)).
+
 ## Use it as an AI Agent tool
 
 Attach **GitLab DevFlow** to an **AI Agent** node as a tool. Good setups:
@@ -112,7 +132,7 @@ Attach **GitLab DevFlow** to an **AI Agent** node as a tool. Good setups:
 
 ## Read-only by design
 
-Every operation is a `GET`. The node cannot approve, merge, retry or comment, so it is safe to hand to
+Every operation, and the trigger, is a `GET`. The node cannot approve, merge, retry or comment, so it is safe to hand to
 an AI agent. A `read_api` token is enough.
 
 ## Development

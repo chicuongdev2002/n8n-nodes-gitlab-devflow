@@ -1,6 +1,7 @@
 import {
 	IDataObject,
 	IExecuteFunctions,
+	IPollFunctions,
 	IHttpRequestMethods,
 	IHttpRequestOptions,
 	JsonObject,
@@ -10,8 +11,11 @@ import {
 
 export const CREDENTIAL = 'gitLabDevflowApi';
 
+/** The node and the polling trigger share these helpers. */
+export type Ctx = IExecuteFunctions | IPollFunctions;
+
 /** Base URL of the GitLab REST API for the configured instance. */
-export async function apiBase(this: IExecuteFunctions): Promise<string> {
+export async function apiBase(this: Ctx): Promise<string> {
 	const credentials = await this.getCredentials(CREDENTIAL);
 	const server = String(credentials.server || 'https://gitlab.com').trim().replace(/\/+$/, '');
 	return `${server}/api/v4`;
@@ -25,7 +29,7 @@ const isNotFound = (error: any) =>
  * Query values that are empty strings or undefined are dropped.
  */
 export async function gitlabRequest(
-	this: IExecuteFunctions,
+	this: Ctx,
 	method: IHttpRequestMethods,
 	path: string,
 	qs: IDataObject = {},
@@ -43,7 +47,7 @@ export async function gitlabRequest(
 	};
 	if (options.text) request.encoding = 'text';
 	try {
-		return await this.helpers.httpRequestWithAuthentication.call(this, CREDENTIAL, request);
+		return await (this.helpers.httpRequestWithAuthentication as IExecuteFunctions['helpers']['httpRequestWithAuthentication']).call(this as IExecuteFunctions, CREDENTIAL, request);
 	} catch (error) {
 		if (options.nullOn404 && isNotFound(error)) return null;
 		throw new NodeApiError(this.getNode(), error as JsonObject, {
@@ -67,6 +71,8 @@ export interface ProjectRef {
 	id: string;
 	/** group/project */
 	path: string;
+	/** Project page, when GitLab returned it. */
+	web_url?: string;
 }
 
 /**
@@ -75,7 +81,7 @@ export interface ProjectRef {
  * A path GitLab does not know is looked up by name among the projects you are a member of.
  */
 export async function resolveProject(
-	this: IExecuteFunctions,
+	this: Ctx,
 	value: unknown,
 	itemIndex: number,
 	cache: Map<string, ProjectRef>,
@@ -89,7 +95,7 @@ export async function resolveProject(
 	const path = decodeURIComponent(encoded);
 	let ref: ProjectRef | undefined;
 	const p = await gitlabRequest.call(this, 'GET', `/projects/${encoded}`, {}, { itemIndex, nullOn404: true });
-	if (p) ref = { id: encodeURIComponent(p.path_with_namespace ?? path), path: p.path_with_namespace ?? path };
+	if (p) ref = { id: encodeURIComponent(p.path_with_namespace ?? path), path: p.path_with_namespace ?? path, web_url: p.web_url };
 
 	if (!ref) {
 		const term = path.split('/').pop() as string;
@@ -106,7 +112,7 @@ export async function resolveProject(
 		);
 		const candidates = exact.length ? exact : found;
 		if (candidates.length === 1) {
-			ref = { id: encodeURIComponent(candidates[0].path_with_namespace), path: candidates[0].path_with_namespace };
+			ref = { id: encodeURIComponent(candidates[0].path_with_namespace), path: candidates[0].path_with_namespace, web_url: candidates[0].web_url };
 		} else if (!candidates.length) {
 			throw new NodeOperationError(this.getNode(), `Project "${raw}" not found among the projects you are a member of`, {
 				itemIndex,
