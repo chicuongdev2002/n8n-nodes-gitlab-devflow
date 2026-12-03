@@ -362,3 +362,39 @@ describe('parameter layout', () => {
 		assert.ok(issues.parameters.project);
 	});
 });
+
+describe('project filters on My Work and To-Do', () => {
+	it('My Work with Projects only shows those projects', async () => {
+		const { json } = await run({
+			params: { resource: 'myWork', operation: 'getSummary', sections: ['todos', 'reviewRequests'], projects: 'team/api', perSection: 5 },
+			routes: {
+				'GET /user': ME,
+				'GET /todos': [{ id: 1, project: { path_with_namespace: 'team/web' } }, { id: 2, project: { path_with_namespace: 'team/api' } }],
+				'GET /merge_requests': [mr({ references: { full: 'team/web!1' } }), mr()],
+			},
+		});
+		assert.deepEqual(json[0].todos.map((t) => t.id), [2]);
+		assert.deepEqual(json[0].review_requests.map((m) => m.project), ['team/api']);
+	});
+
+	it('My Work with empty Projects takes failed pipelines from recently active projects', async () => {
+		const { json, requests } = await run({
+			params: { resource: 'myWork', operation: 'getSummary', sections: ['failedPipelines'], projects: '', sinceDays: 1 },
+			routes: {
+				'GET /user': ME,
+				'GET /projects': [{ path_with_namespace: 'team/api' }],
+				'GET /projects/team%2Fapi/pipelines': [pipeline()],
+			},
+		});
+		assert.equal(json[0].failed_pipelines[0].project, 'team/api');
+		assert.equal(requests.find((r) => r.path === '/projects').qs.per_page, 20);
+	});
+
+	it('To-Do Get Many filtered by project', async () => {
+		const { json } = await run({
+			params: { resource: 'todo', operation: 'getMany', state: 'pending', projects: 'team/api', limit: 10 },
+			routes: { 'GET /todos': [{ id: 1, project: { path_with_namespace: 'team/web' } }, { id: 2, project: { path_with_namespace: 'team/api' } }] },
+		});
+		assert.deepEqual(json.map((t) => t.id), [2]);
+	});
+});

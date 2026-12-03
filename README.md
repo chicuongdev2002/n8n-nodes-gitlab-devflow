@@ -105,9 +105,19 @@ the Maintainer role and a public n8n URL.
 
 | Watch | Starts the workflow on |
 |---|---|
-| **Project Activity** | Commits pushed, branch/tag created or deleted, MR opened / updated / approved / merged / closed, comments, issues opened / closed, in the projects you list (`shop-api, shop-admin`) |
+| **Project Activity** | Commits pushed, branch/tag created or deleted, MR opened / updated / approved / merged / closed, comments, issues opened / closed |
 | **My New To-Dos** | Review requested from you, mentions, assignments, across all projects |
 | **Pipelines** | Pipelines that end `failed`, `success` or `canceled`, each reported once |
+
+Every filter is optional: leave it empty to get everything, fill it to narrow down.
+
+| Filter | Empty | Filled |
+|---|---|---|
+| **Projects** | Every project you are a member of (only those with recent activity are checked) | Only these, by name, path or URL: `shop-api, team/web` |
+| **Activities** / **To-Do Types** / **Pipeline Statuses** | – | Only the kinds you tick |
+| **Branches** | All branches | Pushes, branch/tag events and pipelines of these branches only |
+| **Ignore Users** | – | Skip these usernames, e.g. bots |
+| **Ignore My Own Activity** | – | On by default |
 
 Each item has `kind`, `author`, `title`, `ref`, `commit_title`, `comment` and a `web_url` that opens the
 right place (the compare view for a push, the note for a comment). Your own activity is skipped by

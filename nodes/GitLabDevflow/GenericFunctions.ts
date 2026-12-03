@@ -128,6 +128,44 @@ export async function resolveProject(
 	return ref;
 }
 
+/** "a, b ,c" -> ["a", "b", "c"] */
+export const splitList = (value: unknown): string[] =>
+	String(value ?? '')
+		.split(',')
+		.map((s) => s.trim())
+		.filter(Boolean);
+
+/**
+ * The projects named in `names` (comma-separated), or, when it is empty, every project you are a
+ * member of that had activity since `activeSince` (at most `max`, most recent first).
+ */
+export async function listProjects(
+	this: Ctx,
+	names: unknown,
+	itemIndex: number,
+	cache: Map<string, ProjectRef>,
+	activeSince: Date,
+	max = 50,
+): Promise<ProjectRef[]> {
+	const wanted = splitList(names);
+	const refs: ProjectRef[] = [];
+	if (wanted.length) {
+		for (const name of wanted) {
+			const ref = await resolveProject.call(this, name, itemIndex, cache);
+			if (!refs.some((r) => r.path === ref.path)) refs.push(ref);
+		}
+		return refs;
+	}
+	const active = (await gitlabRequest.call(
+		this,
+		'GET',
+		'/projects',
+		{ membership: true, simple: true, order_by: 'last_activity_at', sort: 'desc', per_page: Math.min(max, 100), last_activity_after: activeSince.toISOString() },
+		{ itemIndex },
+	)) as any[];
+	return active.map((p) => ({ id: encodeURIComponent(p.path_with_namespace), path: p.path_with_namespace, web_url: p.web_url }));
+}
+
 const user = (u: any) => (u ? u.username : undefined);
 const users = (list: any) => (Array.isArray(list) ? list.map(user) : []);
 /** "group/project!12" or "group/project#7" -> "group/project". */

@@ -15,7 +15,9 @@ import {
 	logTail,
 	ProjectRef,
 	projectId,
+	listProjects,
 	resolveProject,
+	splitList,
 	simplifyIssue,
 	simplifyJob,
 	simplifyMergeRequest,
@@ -122,12 +124,13 @@ export class GitLabDevflow implements INodeType {
 				displayOptions: show(['myWork'], ['getSummary']),
 			},
 			{
-				displayName: 'Projects to Watch',
+				displayName: 'Projects',
 				name: 'projects',
 				type: 'string',
 				default: '',
-				placeholder: 'team/api, team/web',
-				description: 'Comma-separated projects whose failed pipelines are included. Leave empty to skip failed pipelines.',
+				placeholder: 'shop-api, team/web',
+				description:
+					'Comma-separated project names, paths or URLs. Every section then only shows these projects. Leave empty for all your projects (failed pipelines then come from the 20 most recently active ones).',
 				displayOptions: show(['myWork'], ['getSummary']),
 			},
 			{
@@ -317,6 +320,15 @@ export class GitLabDevflow implements INodeType {
 				default: 'pending',
 				displayOptions: show(['todo'], ['getMany']),
 			},
+			{
+				displayName: 'Projects',
+				name: 'projects',
+				type: 'string',
+				default: '',
+				placeholder: 'shop-api, team/web',
+				description: 'Comma-separated project names, paths or URLs. Leave empty for to-dos from every project.',
+				displayOptions: show(['todo'], ['getMany']),
+			},
 			limitField('todo', ['getMany']),
 			simplifyField('todo', ['getMany']),
 
@@ -394,7 +406,9 @@ export class GitLabDevflow implements INodeType {
 				} else if (resource === 'pipeline') {
 					result = await pipelines.call(this, i, operation, param);
 				} else if (resource === 'todo' && operation === 'getMany') {
-					const todos = (await gitlabRequest.call(this, 'GET', '/todos', { state: param('state', 'pending'), per_page: param('limit', 50) }, { itemIndex: i })) as any[];
+					const only = await onlyProjects.call(this, param('projects', ''), i);
+					let todos = (await gitlabRequest.call(this, 'GET', '/todos', { state: param('state', 'pending'), per_page: only ? 100 : param('limit', 50) }, { itemIndex: i })) as any[];
+					if (only) todos = todos.filter((t) => only.has(t.project?.path_with_namespace)).slice(0, param('limit', 50));
 					result = param('simplify', true) ? todos.map(simplifyTodo) : todos;
 				} else if (resource === 'issue' && operation === 'getMany') {
 					result = await issues.call(this, i, param, currentUser);
@@ -428,6 +442,19 @@ function project(this: IExecuteFunctions, value: unknown, i: number): Promise<Pr
 	let cache = projectCaches.get(this);
 	if (!cache) projectCaches.set(this, (cache = new Map()));
 	return resolveProject.call(this, value, i, cache);
+}
+
+function projectCache(this: IExecuteFunctions): Map<string, ProjectRef> {
+	let cache = projectCaches.get(this);
+	if (!cache) projectCaches.set(this, (cache = new Map()));
+	return cache;
+}
+
+/** Set of project paths from a comma-separated list, or undefined when the list is empty (= all). */
+async function onlyProjects(this: IExecuteFunctions, names: string, i: number): Promise<Set<string> | undefined> {
+	if (!splitList(names).length) return undefined;
+	const refs = await listProjects.call(this, names, i, projectCache.call(this), new Date(0));
+	return new Set(refs.map((r) => r.path));
 }
 
 async function mergeRequests(
@@ -535,7 +562,14 @@ async function myWorkSummary(this: IExecuteFunctions, i: number, me: IDataObject
 	const limit = this.getNodeParameter('perSection', i, 10) as number;
 	const username = me.username as string;
 	const out: IDataObject = { user: username, generated_at: new Date().toISOString() };
-	const get = (path: string, qs: IDataObject) => gitlabRequest.call(this, 'GET', path, { per_page: limit, ...qs }, { itemIndex: i }) as Promise<any[]>;
+	const projectsParam = this.getNodeParameter('projects', i, '') as string;
+	const only = await onlyProjects.call(this, projectsParam, i);
+	const projectOf = (x: any) => x.project?.path_with_namespace ?? String(x.references?.full ?? '').replace(/[!#]\d+$/, '');
+	// With a project filter, fetch more and filter here: GitLab has no multi-project filter for these lists.
+	const get = async (path: string, qs: IDataObject) => {
+		const list = (await gitlabRequest.call(this, 'GET', path, { per_page: only ? 100 : limit, ...qs }, { itemIndex: i })) as any[];
+		return only ? list.filter((x) => only.has(projectOf(x))).slice(0, limit) : list;
+	};
 
 	const jobs: Array<Promise<void>> = [];
 	if (sections.includes('todos')) jobs.push(get('/todos', { state: 'pending' }).then((r) => void (out.todos = r.map(simplifyTodo))));
@@ -548,16 +582,19 @@ async function myWorkSummary(this: IExecuteFunctions, i: number, me: IDataObject
 	await Promise.all(jobs);
 
 	if (sections.includes('failedPipelines')) {
-		const projects = String(this.getNodeParameter('projects', i, '') as string)
-			.split(',')
-			.map((s) => s.trim())
-			.filter(Boolean);
-		const since = new Date(Date.now() - (this.getNodeParameter('sinceDays', i, 3) as number) * 86400000).toISOString();
+		const sinceDate = new Date(Date.now() - (this.getNodeParameter('sinceDays', i, 3) as number) * 86400000);
 		const onlyMine = this.getNodeParameter('onlyMine', i, false) as boolean;
+		// Named projects, or the 20 most recently active ones when the field is empty.
+		const projects = await listProjects.call(this, projectsParam, i, projectCache.call(this), sinceDate, 20);
 		const failed: IDataObject[] = [];
-		for (const p of projects) {
-			const ref = await project.call(this, p, i);
-			const list = await get(`/projects/${ref.id}/pipelines`, { status: 'failed', updated_after: since, username: onlyMine ? username : '', order_by: 'id', sort: 'desc' });
+		for (const ref of projects) {
+			const list = (await gitlabRequest.call(
+				this,
+				'GET',
+				`/projects/${ref.id}/pipelines`,
+				{ per_page: limit, status: 'failed', updated_after: sinceDate.toISOString(), username: onlyMine ? username : '', order_by: 'id', sort: 'desc' },
+				{ itemIndex: i },
+			)) as any[];
 			failed.push(...list.map((x) => simplifyPipeline(x, ref.path)));
 		}
 		out.failed_pipelines = failed;

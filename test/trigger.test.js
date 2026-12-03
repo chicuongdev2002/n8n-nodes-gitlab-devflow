@@ -158,3 +158,84 @@ describe('trigger: to-dos and pipelines', () => {
 		assert.deepEqual(third.items.map((x) => x.id), [3], 'pipeline 3 reported when it finished failing');
 	});
 });
+
+describe('trigger: all projects and filters', () => {
+	const at = (minAgo) => new Date(Date.now() - minAgo * 60000).toISOString();
+	const member = (p) => ({ path_with_namespace: p, web_url: `https://gitlab.example.com/${p}` });
+
+	it('empty Projects = every member project with recent activity; a newly active project only reports what happened after the last poll', async () => {
+		const state = {};
+		const params = { source: 'activity', projects: '', ignoreMine: false };
+		const first = await poll({
+			params,
+			state,
+			routes: { 'GET /projects': [member('team/a')], 'GET /projects/team%2Fa/events': [push(5)] },
+		});
+		assert.equal(first.items, null);
+		const list = first.requests.find((r) => r.path === '/projects');
+		assert.equal(list.qs.membership, true);
+		assert.equal(list.qs.order_by, 'last_activity_at');
+		assert.ok(list.qs.last_activity_after);
+
+		state.lastPollAt = at(10); // pretend the previous poll was 10 minutes ago
+		const second = await poll({
+			params,
+			state,
+			routes: {
+				'GET /projects': [member('team/b'), member('team/a')],
+				'GET /projects/team%2Fa/events': [mrOpened(6), push(5)],
+				// team/b was quiet before: its old event (2h ago) is skipped, the new one (1 min ago) is sent
+				'GET /projects/team%2Fb/events': [{ ...comment(101), created_at: at(1) }, { ...push(100), created_at: at(120) }],
+			},
+		});
+		assert.deepEqual(second.items.map((x) => `${x.project}:${x.id}`), ['team/b:101', 'team/a:6']);
+	});
+
+	it('Branches filters pushes and branch events, merge requests and comments always pass', async () => {
+		const state = { initialised: true, lastIds: { 'team/a': 1 } };
+		const devPush = { ...push(4), push_data: { ...push(4).push_data, ref: 'dev' } };
+		const { items } = await poll({
+			params: { source: 'activity', projects: 'team/a', branches: 'main, release', ignoreMine: false },
+			state,
+			routes: { 'GET /projects/team%2Fa': member('team/a'), 'GET /projects/team%2Fa/events': [devPush, push(3), mrOpened(2)] },
+		});
+		assert.deepEqual(items.map((x) => x.id), [2, 3]);
+	});
+
+	it('Ignore Users skips bots', async () => {
+		const state = { initialised: true, lastIds: { 'team/a': 1 } };
+		const { items } = await poll({
+			params: { source: 'activity', projects: 'team/a', ignoreUsers: 'Renovate-Bot', ignoreMine: false },
+			state,
+			routes: { 'GET /projects/team%2Fa': member('team/a'), 'GET /projects/team%2Fa/events': [push(3, 'renovate-bot'), push(2)] },
+		});
+		assert.deepEqual(items.map((x) => x.id), [2]);
+	});
+
+	it('to-dos can be limited to projects and types', async () => {
+		const todo = (id, project, action = 'review_requested') => ({ id, action_name: action, target: { title: 't' }, project: { path_with_namespace: project }, author: { username: 'an' } });
+		const state = { initialised: true, lastTodo: 1 };
+		const { items } = await poll({
+			params: { source: 'todos', projects: 'team/a', todoActions: ['review_requested', 'mentioned'] },
+			state,
+			routes: {
+				'GET /projects/team%2Fa': member('team/a'),
+				'GET /todos': [todo(5, 'team/a', 'marked'), todo(4, 'team/b'), todo(3, 'team/a', 'mentioned'), todo(2, 'team/a')],
+			},
+		});
+		assert.deepEqual(items.map((x) => x.id), [2, 3]);
+		assert.equal(state.lastTodo, 5);
+	});
+
+	it('pipelines on several branches', async () => {
+		const p = (id, ref) => ({ id, status: 'failed', ref, user: { username: 'an' }, updated_at: at(1) });
+		const state = { initialised: true, seenPipelines: { 'team/a': [] } };
+		const { items, requests } = await poll({
+			params: { source: 'pipelines', projects: 'team/a', statuses: ['failed'], branches: 'main, release', ignoreMine: false },
+			state,
+			routes: { 'GET /projects/team%2Fa': member('team/a'), 'GET /projects/team%2Fa/pipelines': [p(3, 'dev'), p(2, 'release'), p(1, 'main')] },
+		});
+		assert.deepEqual(items.map((x) => x.id), [1, 2]);
+		assert.equal(requests.find((r) => r.path.endsWith('/pipelines')).qs.ref, undefined, 'several branches: filtered here, not by GitLab');
+	});
+});

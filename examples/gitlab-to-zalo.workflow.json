@@ -12,8 +12,8 @@
 			],
 			"parameters": {
 				"width": 640,
-				"height": 240,
-				"content": "## GitLab → Zalo\n1. Chọn credential **GitLab DevFlow API** cho các trigger và **Zalo Bot Platform API** cho node gửi.\n2. **Project activity**: điền Projects (vd `shop-api, shop-admin`), chọn loại hoạt động.\n3. **My to-dos** và **Pipelines** đang tắt: bấm chọn rồi nhấn D để bật nếu muốn.\n4. Dán chat ID Zalo của bạn vào node **Send to Zalo → Chat ID**, rồi bật workflow.\n\nLần chạy đầu chỉ ghi nhận mốc, không gửi lại lịch sử. Kiểm tra mỗi 2 phút."
+				"height": 300,
+				"content": "## GitLab → Zalo\n1. Chọn credential **GitLab DevFlow API** cho các trigger và **Zalo Bot Platform API** cho node gửi.\n2. Mỗi trigger: ô **Projects** để trống = mọi project bạn là thành viên; điền (vd `shop-api, shop-admin`) = chỉ các project đó. Tương tự **Branches**, **Ignore Users**, **Activities**.\n3. **My to-dos** và **Pipelines** đang tắt: chọn rồi nhấn D để bật.\n4. Dán chat ID Zalo của bạn vào **Send to Zalo → Chat ID**, rồi bật workflow.\n\nLần chạy đầu chỉ ghi nhận mốc, không gửi lại lịch sử. Kiểm tra mỗi 2 phút."
 			}
 		},
 		{
@@ -36,8 +36,10 @@
 					]
 				},
 				"source": "activity",
-				"projects": "shop-api, shop-admin",
-				"ignoreMine": true
+				"projects": "",
+				"ignoreMine": true,
+				"branches": "",
+				"ignoreUsers": ""
 			}
 		},
 		{
@@ -59,7 +61,8 @@
 						}
 					]
 				},
-				"source": "todos"
+				"source": "todos",
+				"projects": ""
 			},
 			"disabled": true
 		},
@@ -83,12 +86,12 @@
 					]
 				},
 				"source": "pipelines",
-				"projects": "shop-api",
+				"projects": "",
 				"statuses": [
 					"failed"
 				],
-				"ref": "",
-				"ignoreMine": false
+				"ignoreMine": false,
+				"branches": "main"
 			},
 			"disabled": true
 		},
